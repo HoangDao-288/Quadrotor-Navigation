@@ -1,0 +1,1 @@
+quadnav_add_algorithm_module(planning)

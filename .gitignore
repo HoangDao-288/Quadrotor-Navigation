@@ -1,0 +1,19 @@
+# Local toolchain and environments
+/.venv/
+/.tools/
+/build/
+# Compiled extension placed in the package by CMake
+/python/quadnav/_core*.so
+# Python caches
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+# Experiment output
+/results/
+# Editors and local settings
+.vscode/
+.idea/
+.cache/
+compile_commands.json
+.claude/settings.local.json
+.env

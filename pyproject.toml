@@ -1,0 +1,35 @@
+[project]
+name = "quadnav"
+version = "0.1.0"
+description = "Modular autonomous quadrotor navigation: C++17 core, RotorPy simulation"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "numpy>=2",
+    # Exact pin: the adapter relies on behaviour recorded in docs/rotorpy_api.md.
+    "rotorpy==3.0.0",
+]
+
+[dependency-groups]
+dev = [
+    "cmake>=3.24",
+    "ninja",
+    "pybind11>=3,<4",
+    "pytest>=9",
+    "ruff",
+]
+
+[tool.uv]
+# CMake builds the extension into python/quadnav, so there is no wheel to build.
+package = false
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["python"]
+addopts = "-ra --strict-markers"
+
+[tool.ruff]
+line-length = 100
+src = ["python", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "NPY"]
