@@ -10,15 +10,17 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+set(CMAKE_VERIFY_INTERFACE_HEADER_SETS ON)
 
 include(cmake/QuadnavModule.cmake)
 find_package(Eigen3 3.4 REQUIRED NO_MODULE)
 
-# Dependency rule: planning, trajectory and control link only to common.
+# Dependency rule: algorithm modules link only to common.
 add_subdirectory(cpp/common)
 add_subdirectory(cpp/planning)
 add_subdirectory(cpp/trajectory)
 add_subdirectory(cpp/control)
+add_subdirectory(cpp/allocation)
 
 if(QUADNAV_BUILD_PYTHON)
   add_subdirectory(cpp/bindings)

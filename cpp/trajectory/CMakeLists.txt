@@ -1,1 +1,1 @@
-quadnav_add_algorithm_module(trajectory)
+quadnav_add_algorithm_module(trajectory core_trajectory.hpp core_trajectory_generator.hpp)

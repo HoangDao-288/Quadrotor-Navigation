@@ -1,7 +1,7 @@
 # quadnav
 
 Autonomous quadrotor navigation. C++17 algorithms, pybind11 bindings, RotorPy simulation in Python 3.12.
-Read `docs/architecture.md` before adding a module or changing an interface, and
+Read `docs/architecture.md`, `docs/interfaces.md` and `docs/adr` before adding a module or changing an interface, and
 `docs/rotorpy_api.md` before touching the RotorPy adapter.
 
 ## Commands
@@ -20,11 +20,14 @@ Add a dependency by editing `pyproject.toml`, then running `.tools/bin/uv lock` 
 
 ## Architecture rules
 
-- `planning`, `trajectory` and `control` include only their own headers and `common`.
+- `planning`, `trajectory`, `control` and `allocation` include only their own headers and `common`.
 - No C++ outside `cpp/bindings` includes pybind11 or Python headers.
 - Only `python/quadnav/adapters/rotorpy` imports `rotorpy`.
 - Modules are combined only in `python/quadnav/orchestration`.
 - `tests/architecture` enforces the first three. Fix the design, not the test.
+- Expected failures are statuses; `InvalidInput` is for broken preconditions.
+- Changing an accepted decision needs a new record in `docs/adr`.
+- List new headers in the module's `CMakeLists.txt`, so that each is compiled alone.
 
 ## Conventions
 
@@ -32,6 +35,7 @@ Add a dependency by editing `pyproject.toml`, then running `.tools/bin/uv lock` 
 - Attitude rotates body to world. Quaternions cross every boundary as `[x, y, z, w]`.
   `Eigen::Quaterniond(w, x, y, z)` takes w first, so build from `coeffs()` or named components.
 - Body rates are in the body frame; position, velocity and acceleration are in the world frame.
+- Rotor order comes from `VehicleParameters`; never assume a layout.
 
 ## Working rules
 

@@ -1,0 +1,1 @@
+quadnav_add_algorithm_module(allocation core_actuator_allocator.hpp)

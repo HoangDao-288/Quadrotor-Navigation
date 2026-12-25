@@ -25,8 +25,16 @@
     }
   ],
   "buildPresets": [
-    { "name": "dev", "configurePreset": "dev" },
-    { "name": "asan", "configurePreset": "asan" }
+    {
+      "name": "dev",
+      "configurePreset": "dev",
+      "targets": ["all", "all_verify_interface_header_sets"]
+    },
+    {
+      "name": "asan",
+      "configurePreset": "asan",
+      "targets": ["all", "all_verify_interface_header_sets"]
+    }
   ],
   "testPresets": [
     { "name": "dev", "configurePreset": "dev", "output": { "outputOnFailure": true } },

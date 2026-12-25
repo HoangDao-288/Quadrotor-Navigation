@@ -1,1 +1,1 @@
-quadnav_add_algorithm_module(planning)
+quadnav_add_algorithm_module(planning core_planner.hpp)

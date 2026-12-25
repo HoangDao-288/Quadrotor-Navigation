@@ -125,3 +125,72 @@ def test_environment_run_requires_more_than_the_motor_command():
     env = Environment(Multirotor(quad_params), ConstantMotorSpeed(HOVER_SPEED), HoverTraj())
     with pytest.raises(KeyError, match="cmd_q"):
         env.run(t_final=0.1, terminate=False)
+
+
+class RecordingController:
+    """Wraps RotorPy's controller and records when and with what it is called."""
+
+    def __init__(self, corrupt_state=False):
+        self.inner = SE3Control(quad_params)
+        self.corrupt_state = corrupt_state
+        self.times = []
+
+    def update(self, t, state, flat_output):
+        self.times.append(t)
+        self.state_keys = set(state)
+        command = self.inner.update(t, state, flat_output)
+        if self.corrupt_state:
+            state["x"][:] = state["x"] + 0.01
+        return command
+
+
+def test_controller_runs_once_per_step_starting_at_zero():
+    controller = RecordingController()
+    time, *_ = run(controller, t_final=0.1)
+    assert controller.times == list(time)
+    assert time[0] == 0
+    np.testing.assert_allclose(time, np.arange(len(time)) * 0.01, atol=1e-12)
+
+
+def test_controller_receives_the_live_simulation_state():
+    _, clean, *_ = run(RecordingController(), t_final=1.0)
+    _, corrupted, *_ = run(RecordingController(corrupt_state=True), t_final=1.0)
+    assert np.linalg.norm(clean["x"][-1] - corrupted["x"][-1]) > 0.1
+
+
+def test_rotor_order_differs_between_vehicles():
+    from rotorpy.vehicles.px4_sihsim_quadx_params import quad_params as px4_params
+
+    crazyflie = np.sign(Multirotor(quad_params).f_to_TM)
+    px4 = np.sign(Multirotor(px4_params).f_to_TM)
+    assert not np.array_equal(crazyflie, px4)
+    # Same formula for both: roll arm is +y, pitch arm is -x.
+    for params in (quad_params, px4_params):
+        positions = np.array(list(params["rotor_pos"].values()))
+        matrix = Multirotor(params).f_to_TM
+        np.testing.assert_allclose(matrix[1], positions[:, 1])
+        np.testing.assert_allclose(matrix[2], -positions[:, 0])
+
+
+def test_terminate_callback_can_return_our_own_stop_reason():
+    vehicle = Multirotor(quad_params, initial_state=initial_state())
+    controller = SE3Control(quad_params)
+    env = Environment(vehicle, controller, HoverTraj())
+    time, *_, exit_status, _camera = simulate(
+        env.world,
+        vehicle.initial_state,
+        vehicle,
+        controller,
+        env.trajectory,
+        env.wind_profile,
+        env.imu,
+        env.mocap,
+        env.estimator,
+        1.0,
+        0.01,
+        env.safety_margin,
+        False,
+        terminate=lambda t, state: "out of bounds" if t > 0.045 else None,
+    )
+    assert exit_status == "out of bounds"
+    assert len(time) == 6

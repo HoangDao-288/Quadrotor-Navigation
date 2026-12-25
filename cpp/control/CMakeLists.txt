@@ -1,1 +1,1 @@
-quadnav_add_algorithm_module(control)
+quadnav_add_algorithm_module(control core_controller.hpp)

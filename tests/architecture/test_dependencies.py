@@ -16,6 +16,7 @@ ALLOWED_INCLUDES = {
     "planning": {"common", "planning"},
     "trajectory": {"common", "trajectory"},
     "control": {"common", "control"},
+    "allocation": {"common", "allocation"},
 }
 QUADNAV_INCLUDE = re.compile(r'^\s*#\s*include\s*[<"]quadnav/(\w+)/', re.MULTILINE)
 PYTHON_INCLUDE = re.compile(r'^\s*#\s*include\s*[<"](?:pybind11/|Python\.h)', re.MULTILINE)
@@ -43,6 +44,11 @@ def test_cpp_module_includes_only_allowed_modules(module):
     files = [p for p in (CPP / module).rglob("*") if p.suffix in {".hpp", ".h", ".cpp"}]
     violations = {str(p.relative_to(ROOT)): cpp_violations(module, p.read_text()) for p in files}
     assert not {path: found for path, found in violations.items() if found}
+
+
+def test_every_cpp_module_is_covered():
+    modules = {p.name for p in CPP.iterdir() if p.is_dir()} - {"bindings", "tests"}
+    assert modules == set(ALLOWED_INCLUDES)
 
 
 def test_rotorpy_is_imported_only_by_its_adapter():

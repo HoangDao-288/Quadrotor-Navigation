@@ -49,11 +49,38 @@ The rotor force to thrust and moment matrix for the Crazyflie is, with `a = 0.04
 Crazyflie limits: 0.03 kg, 2500 rad/s maximum rotor speed, 0.072 s motor time constant. Hover is at about
 1789 rad/s and maximum thrust-to-weight is about 1.95, which limits how aggressive trajectories can be.
 
-## Loop order
+## Loop order and time
 
-Each iteration checks exit conditions, holds the previous command over one step, then samples the
+At t = 0 the loop samples the trajectory and calls the controller before any physics. Each iteration checks exit conditions, holds the previous command over one step, then samples the
 trajectory and calls the controller at the new time. The controller gets the true state unless
 `use_mocap=True`.
+
+`sim_rate` sets one step for physics, trajectory and controller. The controller runs exactly once per step
+**[tested]**. Time is accumulated (`t += dt`), so it drifts by about 1e-13 s and a 5 s run at 100 Hz ends at
+5.01 s.
+
+Exit checks run in this order: `safety_exit` (speed, spin, collision), `terminate`, then timeout.
+`terminate(t, state)` can stop the run by returning any truthy value, which becomes the exit status
+**[tested]**.
+
+## Wind, sensors and estimator
+
+| Object | Call | Returns |
+|---|---|---|
+| Wind | `update(t, position)` | Wind velocity in the world frame, m/s |
+| IMU | `measurement(state, {'vdot', 'wdot'}, with_noise)` | `accel` (specific force, m/s²), `gyro` (rad/s) |
+| Motion capture | `measurement(state, with_noise, with_artifacts)` | `x`, `v`, `q`, `w` |
+| Estimator | `step(true_state, command, imu, mocap)` | `filter_state`, `covariance` |
+
+IMU, motion capture and estimator outputs are recorded, but only motion capture can reach the controller.
+To fly on an estimate, the controller adapter would have to run the estimator itself. `TwoDRangeSensor`
+exists but is not part of the loop.
+
+## Vehicle dynamics
+
+Rigid body plus first-order motor lag, `rotor_accel = (command - speed) / tau_m`, integrated with RK45. With
+`aero=True` it adds body drag, rotor drag and, where configured, blade flapping and translational lift. Rotor
+moments are roll = `y·f`, pitch = `-x·f`, yaw = `direction·(k_m/k_eta)·f` **[tested for roll and pitch]**.
 
 ## Worlds
 
@@ -78,3 +105,9 @@ trajectory and calls the controller at the new time. The controller gets the tru
 7. **The state vector is hardcoded to four rotors.**
 8. **Ground contact is off by default,** so the vehicle can fall through z = 0.
 9. **Sensor and motor noise use NumPy's global random state.** Call `np.random.seed()` for repeatable runs.
+10. **The controller receives the simulator's own state arrays.** Changing them changes the simulation.
+    **[tested]**
+11. **Rotor order differs between vehicles,** for example Crazyflie and PX4. **[tested]**
+12. **An exception in any callback discards the whole run's history.**
+13. **The IMU mixes frames when it is offset from the centre of mass:** it uses body-frame angular rates and
+    accelerations as if they were world-frame. The gyro output also ignores the sensor's rotation.

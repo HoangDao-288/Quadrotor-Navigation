@@ -10,7 +10,8 @@ find_package(pybind11 3 REQUIRED CONFIG)
 
 pybind11_add_module(quadnav_core module.cpp)
 target_link_libraries(quadnav_core PRIVATE
-  quadnav::common quadnav::planning quadnav::trajectory quadnav::control quadnav_options)
+  quadnav::common quadnav::planning quadnav::trajectory quadnav::control
+  quadnav::allocation quadnav_options)
 set_target_properties(quadnav_core PROPERTIES
   OUTPUT_NAME _core
   LIBRARY_OUTPUT_DIRECTORY ${PROJECT_SOURCE_DIR}/python/quadnav)

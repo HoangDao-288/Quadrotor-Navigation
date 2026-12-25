@@ -1,106 +1,128 @@
 # Architecture
 
-## Goal
+Each module can be replaced and tested alone. Modules exchange plain data types and never call each
+other. Exact contracts are in [interfaces.md](interfaces.md), simulator behaviour in
+[rotorpy_api.md](rotorpy_api.md), and the reasoning in the [decision records](adr/README.md).
 
-Planner, trajectory generator, controller and simulator can each be replaced and tested alone. They
-exchange plain data types and never call each other.
+**Implemented:** the common types, their validation, and the abstract C++ interfaces.
+**Designed only:** the Python bindings, the RotorPy adapter, the orchestrator and every algorithm.
 
-## Dependencies
+## System
+
+```mermaid
+flowchart LR
+    SCN[Scenario] -->|Map3D, start, goal| PLAN[Planner]
+    PLAN -->|Path| GEN[Trajectory generator]
+    SCN -->|Map3D| GEN
+    GEN -->|CoreTrajectory| TRJ[Trajectory]
+
+    subgraph Loop["Every control step"]
+        TRJ -->|TrajectoryPoint| CTRL[Flight controller]
+        CTRL -->|WrenchCommand| ALLOC[Actuator allocator]
+        ALLOC -->|ActuatorCommand| ADP[Simulator adapter]
+        ADP -->|VehicleState| CTRL
+        ADP <-->|dicts| SIM[RotorPy]
+    end
+```
+
+## Modules
+
+| Module | Responsible for | Must not know about |
+|---|---|---|
+| `planning` | A collision-free geometric path | Time, dynamics, the vehicle model |
+| `trajectory` | Timing, smoothness, speed and acceleration limits, clearance after smoothing | Which planner made the path; the controller |
+| `control` | The wrench that tracks the reference | Rotor geometry and limits; where the reference comes from |
+| `allocation` | Rotor speeds for a wrench, and saturation | Why the wrench was requested |
+| `adapters/rotorpy` | Converting types, calling RotorPy, validating, stopping and logging | Algorithm internals |
+| `orchestration` | Choosing implementations, connecting them, handling failures | RotorPy's data formats |
+
+## Module dependencies
 
 Arrows mean "depends on".
 
 ```mermaid
 flowchart TD
-    subgraph Python
-        ORCH[orchestration]
-        VIS[visualization]
-        SCN[scenarios]
-        ADP[adapters/rotorpy]
-    end
-    RPY[RotorPy]
-    BIND[cpp/bindings]
-    subgraph Core["C++ core"]
-        PLAN[planning]
-        TRAJ[trajectory]
-        CTRL[control]
-        COM[common]
-    end
-    EIG[Eigen]
-
-    ORCH --> SCN
-    ORCH --> VIS
-    ORCH --> ADP
-    ORCH --> BIND
-    ADP --> RPY
+    ORCH[orchestration] --> SCN[scenarios]
+    ORCH --> VIS[visualization]
+    ORCH --> ADP[adapters/rotorpy]
+    ORCH --> BIND[cpp/bindings]
+    ADP --> RPY[RotorPy]
     ADP --> BIND
-    BIND --> PLAN
-    BIND --> TRAJ
-    BIND --> CTRL
-    PLAN --> COM
+    SCN --> BIND
+    BIND --> PLAN[planning]
+    BIND --> TRAJ[trajectory]
+    BIND --> CTRL[control]
+    BIND --> ALLOC[allocation]
+    PLAN --> COM[common]
     TRAJ --> COM
     CTRL --> COM
-    COM --> EIG
+    ALLOC --> COM
+    COM --> EIG[Eigen]
 ```
 
 | Rule | Enforced by |
 |---|---|
-| Algorithm modules depend only on `common` | Separate CMake include roots, and `tests/architecture` |
-| Core C++ does not depend on Python | `tests/architecture`; the `asan` preset also builds without Python |
+| Algorithm modules depend only on `common` | Each header is compiled alone against its allowed libraries; `tests/architecture` |
+| Core C++ does not depend on Python | `tests/architecture`; the `asan` preset builds without Python |
 | Only the adapter imports RotorPy | `tests/architecture` |
 
-## Runtime flow
+## Validation
 
-1. `scenarios` produces a world, a start and a goal.
-2. The planner turns them into a geometric path: positions, with no timing.
-3. The trajectory generator turns the path into a time-parameterised trajectory.
-4. On every control step the orchestrator samples the trajectory and passes the sample and the
-   vehicle state to the controller, which returns a command.
-5. The adapter converts RotorPy state to common types, and the command back to RotorPy's format.
+Problems this design could have, and how each is handled. "Planned" items belong to the milestone named.
 
-RotorPy's `simulate()` owns the loop. It accepts any objects with the right `update()` methods, so the
-adapter supplies a trajectory object and a controller object that delegate to the core.
+### Circular dependencies
 
-## Proposed data contracts
+None: the graph above is acyclic, and every algorithm module is one level above `common`. The likely
+way to create a cycle is the adapter importing the orchestrator to report results. It must return
+results instead. Planned: extend `tests/architecture` to cover this when both exist (M3).
 
-These are inputs to Phase 5, not implemented types.
+### Tight coupling
 
-| Type | Contents | From → to |
-|---|---|---|
-| `WorldMap` | Bounds and axis-aligned boxes | scenarios → planner, trajectory |
-| `Path` | Ordered 3D waypoints | planner → trajectory |
-| `FlatOutput` | Position to snap; yaw and its first two derivatives | trajectory → controller |
-| `VehicleState` | Position, velocity, attitude, body rates | adapter → controller |
-| `VehicleParams` | Mass, inertia, rotor geometry, coefficients and limits | adapter → trajectory, controller |
-| `ControlCommand` | Collective thrust and body moment, or motor speeds | controller → adapter |
+- **Trajectory and map.** The generator takes a `Map3D` because smoothing can leave a clear path. It
+  depends on the map type, not on the planner ([ADR 6](adr/0006-map-as-boxes.md)).
+- **Controller and allocator.** Saturation affects integrators, but the controller is not told about it.
+  If anti-windup is needed, the orchestrator can pass `AllocationResult::achieved` back through a new
+  controller method.
+- **Model values.** RotorPy's `quad_params` is the only source of `VehicleParameters`. Copying numbers
+  into C++ would let the two drift apart.
+- **`common` growing too large.** A type belongs there only if two modules exchange it.
 
-Interfaces (`PathPlanner`, `TrajectoryGenerator`, `Trajectory`, `Controller`) will be abstract C++ classes
-living in the module that implements them, because no other C++ module needs them.
+### Data ownership
 
-Conventions for units, frames and quaternions are in `CLAUDE.md`.
+| Risk | Handling |
+|---|---|
+| RotorPy passes its live state; changing it corrupts the simulation (tested) | The adapter copies every array into a `VehicleState` |
+| A trajectory outlives its path or generator | It owns all its data; tested in `test_interfaces.cpp` |
+| NumPy views of C++ members change after later writes (seen in a prototype) | Python values are read-only and built once ([ADR 5](adr/0005-python-bridge.md)) |
+| Two vehicles share one stateful controller | One instance per vehicle; `reset()` before each run |
 
-## Decisions and trade-offs
+### Frames
 
-**Modules are combined in Python, not in C++.** The C++ modules stay free of glue, and experiments are
-quick to change. The cost is one Python/C++ call per control step, small next to RotorPy's own Python
-integration step. A C++ pipeline can be added later without changing the modules.
+| Risk | Handling |
+|---|---|
+| `[x, y, z, w]` against Eigen's `(w, x, y, z)` constructor | Convert only through `coeffs()`; the order is tested in C++ and against RotorPy |
+| Body rates taken as world rates | The frame is stated on every field; rates are always body frame |
+| Rotor numbering differs between vehicles (tested: Crazyflie and PX4) | Order and signs come from `VehicleParameters`, never from an assumed layout |
+| Yaw jumps at ±π | Trajectory yaw is continuous; the controller must wrap the *error* |
+| RotorPy's IMU treats body angular acceleration as world, and ignores sensor rotation for the gyro | Harmless with the default IMU at the centre of mass; do not trust an offset IMU |
 
-**The trajectory generator may read the world map.** A smooth trajectory through collision-free
-waypoints can still cut a corner into an obstacle. Since `WorldMap` lives in `common`, the generator can
-check this without depending on the planner.
+### Units
 
-**The world is a set of boxes, not a voxel grid.** This is exact and matches RotorPy's own model.
-Planners that need a grid build one internally. Sensor-built maps would need a new representation.
+Everything is SI, with angles in radians. Two places need care:
 
-**The extension is built straight into `python/quadnav`.** There is a single build path and no install
-step. The cost is that the project cannot be installed with pip; adding scikit-build-core would fix that.
+- Rotor commands are speeds in rad/s, not thrusts in N, RPM or a 0–1 throttle.
+- `TrajectoryPoint::acceleration` excludes gravity, while RotorPy's `cmd_acc` includes it. We do not use
+  `cmd_acc`.
 
-**RotorPy is pinned to an exact version.** Its behaviour differs from its documentation in several
-places, so upgrades must be deliberate. `tests/rotorpy` shows what changed.
+### Timing
 
-## Open questions for Phase 5
+| Risk | Handling |
+|---|---|
+| RotorPy runs physics, trajectory and controller at one rate | The adapter can run the controller every Nth step and hold the command. It counts steps instead of comparing times |
+| Time is accumulated, so it drifts by about 1e-13 s and a 5 s run at 100 Hz ends at 5.01 s | `sample()` is defined for all times; never compare times for equality |
+| RotorPy may ask for the reference at `inf` | `sample(inf)` returns the final position at rest |
+| Commands are held for one step, and Crazyflie motors lag by 0.072 s | The motor lag dominates at 100 Hz and limits attitude gains; tune with the real motor model |
+| A slow planner would delay a real vehicle, but simulated time simply waits | Record planning time as a metric |
 
-- Command level: thrust and moment (simulator allocates motors) or motor speeds (controller owns
-  allocation and saturation). Recommendation: motor speeds, so that saturation is handled in our code.
-- Failure reporting for "no path found" and "infeasible trajectory". Recommendation: a result type with
-  a status, keeping exceptions for programming errors.
-- Whether the controller runs at the simulator rate or at its own fixed rate.
+Measured on the development machine: RotorPy takes about 1.8 ms per step at 100 Hz. A prototype state
+conversion plus C++ call took about 3 µs, so crossing the language boundary is not a bottleneck.
